@@ -62,7 +62,7 @@ public class TeleOp extends LinearOpMode {
     // the desired distance (in inches? same as above) we need to be away from the cell's april tag cluster in order to fire
     static final int DESIRED_SHOOTING_DISTANCE = 20;
     // math pi (tasty)
-    static final double PI = 3.141592653489792328;
+    static final double PI = 3.141592653489793238;
 
 
     /**
@@ -305,7 +305,7 @@ public class TeleOp extends LinearOpMode {
         double stickAngle = 0;
         boolean waitingForSpinningEnd = false;
         while (opModeIsActive()) {
-            // Calculate the angle of the stick {offset + convert_radians_to_degrees(atan(slope))}
+            // Calculate the angle of the stick {offset + convertRadiansToDegrees(atan(slope))}
             stickAngle = 90 + Math.toDegrees(Math.atan(this.gamepad1.left_stick_y / this.gamepad1.left_stick_x));
             // figure out if it's the left part of the stick, if so correct it by adding 180
             if (this.gamepad1.left_stick_x < 0) {
@@ -368,7 +368,6 @@ public class TeleOp extends LinearOpMode {
                         direction = 360 - direction;
                     }
 
-                    telemetry.addData("test", direction);
                     // Move in that direction
                     move(direction, 0, 1);
                 }
