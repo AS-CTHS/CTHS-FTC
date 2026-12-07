@@ -46,8 +46,9 @@ public class autonomousBase extends LinearOpMode {
     static final boolean WHEEL_PAIR_REVERSED = true; // weather to reverse the direction of the pair power (this can change depending on how the robot is built)
     static final double ROTATION_PROPORTIONAL_GAIN = 0.05; // the amount of direction correction
     static final double MOVEMENT_PROPORTIONAL_GAIN = 0.05; // the amount of movement power relative to desired destination
-    static final int MINIMUM_CELL_ELEVATION = -300; // the minimum distance (in inches?) of elevation for a cell's april tag cluster to be considered in the up position
-    static final int DESIRED_SHOOTING_DISTANCE = 20; // the desired distance (in inches? same as above) we need to be away from the cell's april tag cluster in order to fire
+    static final double MINIMUM_CELL_ELEVATION = -300; // the minimum distance (in inches?) of elevation for a cell's april tag cluster to be considered in the up position
+    static final double DESIRED_SHOOTING_DISTANCE = 20; // the desired distance (in inches?) we need to be away from the cell's april tag cluster in order to fire
+    static final double CELL_DISTANCE_ERROR_RANGE = 1; // the amount away the robot can be from the desired distance
     static final double PI = 3.141592653489793238; // math pi (tasty)
     static final boolean ON_RED_ALLIANCE = true; // which alliance we're on
 
@@ -112,6 +113,21 @@ public class autonomousBase extends LinearOpMode {
 
 
     /**
+     * Updates the telemetry to some values such as motor speed
+     */
+    private void updateTelementry() {
+        telemetry.addData("Direction (yaw)", getHeading());
+        telemetry.addData("Desired Heading", desiredHeading);
+        telemetry.addData("Front Left Motor Power", frontLeft.getPower());
+        telemetry.addData("Front Right Motor Power", frontRight.getPower());
+        telemetry.addData("Back Left Motor Power", backLeft.getPower());
+        telemetry.addData("Back Right Motor Power", backRight.getPower());
+        telemetry.addData("Status", "Running");
+        telemetry.update();
+    }
+
+
+    /**
      * Converts the input degrees to the same thing between [0, 360).
      * @param inputDegrees is the degrees to convert
      * @return the converted degrees
@@ -122,15 +138,14 @@ public class autonomousBase extends LinearOpMode {
     }
 
 
-    /** Moves the robot (does not turn)
+    /** Sets the motors power to move in the desired direction (does not turn)
      * @param direction is the direction the robot should move (360 degrees from the front going clockwise)
      * @param referenceDirection is the direction that this assumes the robot is facing compared to
      *                           0 degrees (e.g. if the robot is facing -45 and we want to go 45,
      *                           it would move 90)
-     * @param time is the time in seconds that it should move that direction
      * @param power determines the final power of the motors (between 0 and 1)
      */
-    private void move(double direction, double referenceDirection, double time, double power) {
+    private void moveInDirection(double direction, double referenceDirection, double power) {
         // Change the direction to the corrected target direction
         direction = convertCoterminalDegrees(referenceDirection - direction);
 
@@ -175,12 +190,28 @@ public class autonomousBase extends LinearOpMode {
             frontRight.setPower(wheelsPairTwoPower);
             backLeft.setPower(wheelsPairTwoPower);
         }
+    }
 
+
+    /**
+     * Moves in a direction for the given time
+     * @param direction is the direction the robot should move (360 degrees from the front going clockwise)
+     * @param referenceDirection is the direction that this assumes the robot is facing compared to
+     *                           0 degrees (e.g. if the robot is facing -45 and we want to go 45,
+     *                           it would move 90)
+     * @param power determines the final power of the motors (between 0 and 1)
+     * @param time is the time in seconds that it should move that direction
+     */
+    private void moveForTime(double direction, double referenceDirection, double power, double time) {
         // Keep them running for the desired amount of time
         runtime.reset();
         while (opModeIsActive() && runtime.seconds() < time) {
+            // Start the movement
+            moveInDirection(direction, referenceDirection, power);
             // Steering correction
             addSteeringCorrection(desiredHeading);
+
+            updateTelementry();
         }
 
         // Stop the motors
@@ -259,10 +290,11 @@ public class autonomousBase extends LinearOpMode {
 
 
     /**
-     * Aims towards a cell to get ready to fire a ball
-     * @param distance is the distance from the april tag it should be
+     * Adjusts the motors and rotation to move to the cell
+     * @param distance is the distance (in inches?) from the april tag it should be
+     * @return the distance away the robot is from the desired location (-1 if the cell isn't found)
      */
-    public void aimForCell(double distance) {
+    public double adjustMovementToCell(double distance) {
         // initial definitions
         String tagClusterName1;
         String tagClusterName2;
@@ -302,42 +334,60 @@ public class autonomousBase extends LinearOpMode {
             double d = Math.sqrt(Math.pow(c, 2) + Math.pow(b, 2) - 2 * c * b * Math.cos(yaw));
             double e = Math.acos((Math.pow(b, 2) - Math.pow(d, 2) - Math.pow(c, 2)) / (-2 * d * c));
 
-            // Move towards the desired point until we're there and facing the correct way
-            while (Math.abs(getHeading() - desiredHeading) > 5 && Math.abs(d) > 5 && opModeIsActive()) {
-                telemetry.addData("Going To Cluster", tagCluster.metadata.name);
-                telemetry.addData("Direction (yaw)", getHeading());
-                telemetry.addData("Desired Heading", desiredHeading);
-                telemetry.addData("Front Left Motor Power", frontLeft.getPower());
-                telemetry.addData("Front Right Motor Power", frontRight.getPower());
-                telemetry.addData("Back Left Motor Power", backLeft.getPower());
-                telemetry.addData("Back Right Motor Power", backRight.getPower());
-                telemetry.addData("Status", "Running");
-                telemetry.update();
-
-                double direction = Math.toDegrees(e);
-                // reverse it if it's on the other side
-                if (tagCluster.ftcPose.yaw < 0) {
-                    direction = 360 - direction;
-                }
-
-                // Determine the movement power
-                double power = -1 * Range.clip(d * MOVEMENT_PROPORTIONAL_GAIN, -1, 1);
-
-                // move in that direction
-                move(direction, 0, Math.abs(power), power);
-
-                // Recalculate
-                yaw = Math.toRadians(tagCluster.ftcPose.yaw);
-                range = Math.toRadians(tagCluster.ftcPose.range);
-                bearing = Math.toRadians(tagCluster.ftcPose.bearing);
-
-                a = (range * Math.sin(bearing)) / Math.sin(PI - yaw);
-                b = distance - a;
-                c = (range * Math.sin(yaw - bearing)) / Math.sin(180 - yaw);
-                d = Math.sqrt(Math.pow(c, 2) + Math.pow(b, 2) - 2 * c * b * Math.cos(yaw));
-                e = Math.acos((Math.pow(b, 2) - Math.pow(d, 2) - Math.pow(c, 2)) / (-2 * d * c));
+            double direction = Math.toDegrees(e);
+            // reverse it if it's on the other side
+            if (tagCluster.ftcPose.yaw < 0) {
+                direction = 360 - direction;
             }
+
+            // Determine the movement power
+            double power = -1 * Range.clip(d * MOVEMENT_PROPORTIONAL_GAIN, -1, 1);
+
+            // move in that direction
+            moveInDirection(direction, 0, power);
+
+            return d;
+        } else {
+            return -1;
         }
+    }
+
+
+    /**
+     * Moves to the point where it can fire into a cell
+     * @param distance is the distance (in inches?) from the april tag it should be
+     */
+    public void aimForCell(double distance) {
+        // Repeat until we're there
+        while (opModeIsActive()) {
+            // Set the robot to move
+            double distanceAway = adjustMovementToCell(distance);
+
+            // Check if we lost the april tag
+            if (distanceAway == -1) {
+                // Stop movement
+                frontLeft.setPower(0);
+                frontRight.setPower(0);
+                backLeft.setPower(0);
+                backRight.setPower(0);
+                // Set it to spin
+                desiredHeading = getHeading() + 10;
+            // Check if we've made it there
+            } else if (distanceAway <= CELL_DISTANCE_ERROR_RANGE) {
+                break;
+            }
+
+            // Steering correction
+            addSteeringCorrection(desiredHeading);
+
+            updateTelementry();
+        }
+
+        // Stop the motor movement
+        frontLeft.setPower(0);
+        frontRight.setPower(0);
+        backLeft.setPower(0);
+        backRight.setPower(0);
     }
 
 
@@ -375,18 +425,10 @@ public class autonomousBase extends LinearOpMode {
         // Set the initial desired heading
         desiredHeading = getHeading();
 
+        // Go towards a cell that's in view
+        aimForCell(DESIRED_SHOOTING_DISTANCE);
         while (opModeIsActive()) {
-            // Go towards a cell that's in view
-            aimForCell(DESIRED_SHOOTING_DISTANCE);
-
-            telemetry.addData("Direction (yaw)", getHeading());
-            telemetry.addData("Desired Heading", desiredHeading);
-            telemetry.addData("Front Left Motor Power", frontLeft.getPower());
-            telemetry.addData("Front Right Motor Power", frontRight.getPower());
-            telemetry.addData("Back Left Motor Power", backLeft.getPower());
-            telemetry.addData("Back Right Motor Power", backRight.getPower());
-            telemetry.addData("Status", "Running");
-            telemetry.update();
+            updateTelementry();
         }
     }
 }
