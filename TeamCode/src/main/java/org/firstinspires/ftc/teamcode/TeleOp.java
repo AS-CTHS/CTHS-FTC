@@ -6,6 +6,7 @@
  * Triangle - Reset heading (used for movement)
  * Share - Change teams
  * Right Trigger - Aim at the hive (not fully implemented)
+ * Guide (Home Button) - Spin the motor to collect balls
  */
 
 
@@ -41,6 +42,9 @@ public class TeleOp extends LinearOpMode {
     private DcMotor frontRight; // Front right wheel
     private DcMotor backLeft; // Back left wheel
     private DcMotor backRight; // Back right wheel
+    private DcMotor collection; // Collect balls motor
+    private DcMotor fireSmallBall; // Fire small balls motor
+    private DcMotor fireBigBall; // Fire big balls motor
     private IMU imu; // Rotation
     private VisionPortal visionPortal; // Vision processing
     private AprilTagProcessor aprilTag; // April tag processing from the vision portal
@@ -48,21 +52,18 @@ public class TeleOp extends LinearOpMode {
     private ElapsedTime lastTurningTime = new ElapsedTime();
 
     // Constants
-    // the config webcam name
-    static final String WEBCAM_NAME = "webcam";
-    // weather to reverse the direction of the pair power (this can change depending on how the robot is built)
-    static final boolean WHEEL_PAIR_REVERSED = true;
-    // the amount of direction correction
-    static final double PROPORTIONAL_GAIN = 0.05;
-    // time in seconds before resetting our heading after you finish turning
-    static final double TIME_BEFORE_HEADING_RESET = 0.5;
+    static final String WEBCAM_NAME = "webcam"; // the config webcam name
+    static final boolean WHEEL_PAIR_REVERSED = true; // weather to reverse the direction of the pair power (this can change depending on how the robot is built)
+    static final double PROPORTIONAL_GAIN = 0.05; // the amount of direction correction
+    static final double TIME_BEFORE_HEADING_RESET = 0.5; // time in seconds before resetting our heading after you finish turning
+    static final int MINIMUM_CELL_ELEVATION = -300; // the minimum distance (in inches?) of elevation for a cell's april tag cluster to be considered in the up position
+    static final int DESIRED_SHOOTING_DISTANCE = 20; // the desired distance (in inches? same as above) we need to be away from the cell's april tag cluster in order to fire
+    static final double PI = 3.141592653489793238; // math pi (tasty)
+    static final double COLLECTION_MOTOR_SPEED = 0.65; // the power of the collection motor while spinning
 
-    // the minimum distance (in inches?) of elevation for a cell's april tag cluster to be considered in the up position
-    static final int MINIMUM_CELL_ELEVATION = -300;
-    // the desired distance (in inches? same as above) we need to be away from the cell's april tag cluster in order to fire
-    static final int DESIRED_SHOOTING_DISTANCE = 20;
-    // math pi (tasty)
-    static final double PI = 3.141592653489793238;
+    // Initial Definitions
+    double desiredHeading;
+    boolean onRedAlliance;
 
 
     /**
@@ -260,12 +261,68 @@ public class TeleOp extends LinearOpMode {
     }
 
 
+    public void adjustMovementToCell(double distance) {
+        // initial definitions
+        String tagClusterName1;
+        String tagClusterName2;
+        AprilTagClusterDetection tagCluster;
+
+        // Check which team we're on and set the appropriate cluster names
+        if (onRedAlliance) {
+            tagClusterName1 = "RED SCORING";
+            tagClusterName2 = "RED AUDIENCE";
+        } else {
+            tagClusterName1 = "BLUE SCORING";
+            tagClusterName2 = "BLUE AUDIENCE";
+        }
+
+        // Look for the first cluster
+        tagCluster = findAprilTagCluster(tagClusterName1);
+        // check if the cell is not found and in the up position
+        if (!(tagCluster != null && tagCluster.ftcPose.elevation >= MINIMUM_CELL_ELEVATION)) {
+            // Set the other cluster
+            tagCluster = findAprilTagCluster(tagClusterName2);
+        }
+        // Make sure the april tag cluster is detected
+        if (tagCluster != null) {
+            telemetry.addData("Going To Cluster", tagCluster.metadata.name);
+            // Rotate to face the same direction as the april tag
+            desiredHeading = getHeading() - tagCluster.ftcPose.bearing;
+
+            // Move towards the point that's the desired distance away
+            // calculate the direction (it's a ton of trigonometry) (the variables names mean nothing outside the ftcPose things, just go with it)
+            double yaw = Math.toRadians(tagCluster.ftcPose.yaw);
+            double range = Math.toRadians(tagCluster.ftcPose.range);
+            double bearing = Math.toRadians(tagCluster.ftcPose.bearing);
+
+            double a = (range * Math.sin(bearing)) / Math.sin(PI - yaw);
+            double b = distance - a;
+            double c = (range * Math.sin(yaw - bearing)) / Math.sin(180 - yaw);
+            double d = Math.sqrt(Math.pow(c, 2) + Math.pow(b, 2) - 2 * c * b * Math.cos(yaw));
+            double e = Math.acos((Math.pow(b, 2) - Math.pow(d, 2) - Math.pow(c, 2)) / (-2 * d * c));
+
+            double direction = Math.toDegrees(e);
+            // reverse it if it's on the other side
+            if (tagCluster.ftcPose.yaw < 0) {
+                direction = 360 - direction;
+            }
+
+            // Move in that direction
+            move(direction, 0, 1);
+        }
+    }
+
+
     @Override
     public void runOpMode() {
         frontLeft = hardwareMap.get(DcMotor.class, "frontLeft");
         frontRight = hardwareMap.get(DcMotor.class, "frontRight");
         backLeft = hardwareMap.get(DcMotor.class, "backLeft");
         backRight = hardwareMap.get(DcMotor.class, "backRight");
+
+        collection = hardwareMap.get(DcMotor.class, "collection");
+        fireSmallBall = hardwareMap.get(DcMotor.class, "fireSmallBall");
+        fireBigBall = hardwareMap.get(DcMotor.class, "fireBigBall");
 
         // Reverse any wheels that need to be reversed
         backLeft.setDirection(DcMotorSimple.Direction.REVERSE);
@@ -292,12 +349,15 @@ public class TeleOp extends LinearOpMode {
         imu.resetYaw();
 
         // Set the initial desired heading
-        double desiredHeading = getHeading();
+        desiredHeading = getHeading();
 
         // Set the initial team
-        boolean onRedAlliance = true;
+        onRedAlliance = true;
         // change the controller LED to match
         this.gamepad1.setLedColor(255, 0, 0, 300000);
+
+        // Set the initial toggle buttons
+        boolean collectionRunning = false;
 
         // Run until the end of the match (driver presses STOP)
         // initial variables
@@ -323,54 +383,40 @@ public class TeleOp extends LinearOpMode {
 
             // Check if the user wants to aim to fire a ball
             if (this.gamepad1.right_bumper) {
-                // initial definitions
-                String tagClusterName1;
-                String tagClusterName2;
-                AprilTagClusterDetection tagCluster;
+                // Begin or update movement to the cell
+                adjustMovementToCell(DESIRED_SHOOTING_DISTANCE);
+            }
 
-                // Check which team we're on and set the appropriate cluster names
-                if (onRedAlliance) {
-                    tagClusterName1 = "RED SCORING";
-                    tagClusterName2 = "RED AUDIENCE";
+            // Check if the user is trying to toggle collecting balls
+            if (this.gamepad1.guideWasReleased()) {
+                // Check what toggle we're on
+                if (collectionRunning) {
+                    // Stop the collection motor
+                    collection.setPower(0);
+                    collectionRunning = false;
                 } else {
-                    tagClusterName1 = "BLUE SCORING";
-                    tagClusterName2 = "BLUE AUDIENCE";
+                    // Spin the collection motor
+                    collection.setPower(COLLECTION_MOTOR_SPEED);
+                    collectionRunning = true;
                 }
+            }
 
-                // Look for the first cluster
-                tagCluster = findAprilTagCluster(tagClusterName1);
-                // check if the cell is not found and in the up position
-                if (!(tagCluster != null && tagCluster.ftcPose.elevation >= MINIMUM_CELL_ELEVATION)) {
-                    // Set the other cluster
-                    tagCluster = findAprilTagCluster(tagClusterName2);
-                }
-                // Make sure the april tag cluster is detected
-                if (tagCluster != null) {
-                    telemetry.addData("Going To Cluster", tagCluster.metadata.name);
-                    // Rotate to face the same direction as the april tag
-                    desiredHeading = getHeading() - tagCluster.ftcPose.bearing;
+            // Check if the user wants to fire a small ball
+            if (this.gamepad1.left_trigger > 0) {
+                // Spin the firing motor
+                fireSmallBall.setPower(1);
+            } else {
+                // Stop the motor
+                fireSmallBall.setPower(0);
+            }
 
-                    // Move towards the point that's the desired distance away
-                    // calculate the direction (it's a ton of trigonometry) (the variables names mean nothing outside the ftcPose things, just go with it)
-                    double yaw = Math.toRadians(tagCluster.ftcPose.yaw);
-                    double range = Math.toRadians(tagCluster.ftcPose.range);
-                    double bearing = Math.toRadians(tagCluster.ftcPose.bearing);
-
-                    double a = (range * Math.sin(bearing)) / Math.sin(PI - yaw);
-                    double b = DESIRED_SHOOTING_DISTANCE - a;
-                    double c = (range * Math.sin(yaw - bearing)) / Math.sin(180 - yaw);
-                    double d = Math.sqrt(Math.pow(c, 2) + Math.pow(b, 2) - 2 * c * b * Math.cos(yaw));
-                    double e = Math.acos((Math.pow(b, 2) - Math.pow(d, 2) - Math.pow(c, 2)) / (-2 * d * c));
-
-                    double direction = Math.toDegrees(e);
-                    // reverse it if it's on the other side
-                    if (tagCluster.ftcPose.yaw < 0) {
-                        direction = 360 - direction;
-                    }
-
-                    // Move in that direction
-                    move(direction, 0, 1);
-                }
+            // Check if the user wants to fire a big ball
+            if (this.gamepad1.right_trigger > 0) {
+                // Spin the firing motor
+                fireBigBall.setPower(1);
+            } else {
+                // Stop the motor
+                fireBigBall.setPower(0);
             }
             
             // Check if the user is wanting to turn

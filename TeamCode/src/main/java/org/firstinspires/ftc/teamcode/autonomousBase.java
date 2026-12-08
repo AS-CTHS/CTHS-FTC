@@ -33,6 +33,9 @@ public class autonomousBase extends LinearOpMode {
     private DcMotor frontRight; // Front right wheel
     private DcMotor backLeft; // Back left wheel
     private DcMotor backRight; // Back right wheel
+    private DcMotor collection; // Collect balls motor
+    private DcMotor fireSmallBall; // Fire small balls motor
+    private DcMotor fireBigBall; // Fire big balls motor
     private IMU imu; // Rotation
     private VisionPortal visionPortal; // Vision processing
     private AprilTagProcessor aprilTag; // April tag processing from the vision portal
@@ -51,6 +54,7 @@ public class autonomousBase extends LinearOpMode {
     static final double CELL_DISTANCE_ERROR_RANGE = 1; // the amount away the robot can be from the desired distance
     static final double PI = 3.141592653489793238; // math pi (tasty)
     static final boolean ON_RED_ALLIANCE = true; // which alliance we're on
+    static final double COLLECTION_MOTOR_SPEED = 0.65; // the power of the collection motor while spinning
 
 
     /**
@@ -398,6 +402,10 @@ public class autonomousBase extends LinearOpMode {
         backLeft = hardwareMap.get(DcMotor.class, "backLeft");
         backRight = hardwareMap.get(DcMotor.class, "backRight");
 
+        collection = hardwareMap.get(DcMotor.class, "collection");
+        fireSmallBall = hardwareMap.get(DcMotor.class, "fireSmallBall");
+        fireBigBall = hardwareMap.get(DcMotor.class, "fireBigBall");
+
         // Reverse any wheels that need to be reversed
         backLeft.setDirection(DcMotorSimple.Direction.REVERSE);
 
@@ -425,8 +433,6 @@ public class autonomousBase extends LinearOpMode {
         // Set the initial desired heading
         desiredHeading = getHeading();
 
-        // Go towards a cell that's in view
-        aimForCell(DESIRED_SHOOTING_DISTANCE);
         while (opModeIsActive()) {
             updateTelementry();
         }
